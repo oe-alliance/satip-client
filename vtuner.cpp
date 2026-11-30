@@ -400,7 +400,8 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		{
 			DEBUG(MSG_MAIN,"DTV_CODE_RATE_LP \n");
 			fe_code_rate_t fec_inner = FEC_AUTO;
-			m_satip_cfg->setFec(fec_inner);
+			if (m_satip_cfg->getFeType() == FE_TYPE_TERRESTRIAL)
+				m_satip_cfg->setFec(fec_inner);
 			break;
 		}
 
@@ -408,7 +409,8 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		{
 			DEBUG(MSG_MAIN,"DTV_CODE_RATE_HP \n");
 			fe_code_rate_t fec_inner = FEC_AUTO;
-			m_satip_cfg->setFec(fec_inner);
+			if (m_satip_cfg->getFeType() == FE_TYPE_TERRESTRIAL)
+				m_satip_cfg->setFec(fec_inner);
 			break;
 		}
 
