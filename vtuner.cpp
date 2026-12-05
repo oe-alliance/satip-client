@@ -75,7 +75,7 @@ static inline int64_t timeout_msec ( const timespec & orig )
 }
 
 satipVtuner::satipVtuner(satipConfig* satip_cfg)
-	:m_fd(-1), m_ioctl_offset(0), m_openok(false), m_tone(SEC_TONE_OFF)
+	:m_fd(-1), m_ioctl_offset(0), m_openok(false), tune_tries(0), timeout(), m_tone(SEC_TONE_OFF)
 {
 	DEBUG(MSG_MAIN,"Create SATIP VTUNER.\n");
 	m_satip_cfg = satip_cfg;
@@ -292,6 +292,15 @@ error:
 	DTV_INVERSION	
 	DTV_SCRAMBLING_SEQUENCE_INDEX
 */
+void satipVtuner::startTuneTimeout()
+{
+	if (m_satip_rtp)
+		m_satip_rtp->unset();
+	tune_tries = 0;
+	clock_gettime(CLOCK_MONOTONIC, &timeout);
+	timeout += 3000;
+}
+
 void satipVtuner::setProperty(struct vtuner_message* msg)
 {
 	struct dtv_property prop = msg->body.prop;
@@ -385,6 +394,8 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		case DTV_TUNE:
 		{
 			DEBUG(MSG_MAIN,"DTV_TUNE \n");
+			// Some vtuners send DTV_TUNE without requesting MSG_GET_TUNE_SETTINGS.
+			startTuneTimeout();
 			m_satip_cfg->setChannelChanged();
 			break;
 		}
@@ -569,7 +580,7 @@ void satipVtuner::vtunerEvent()
 			if (m_satip_rtp && m_satip_rtp->getHasLock())
 				msg.body.status = FE_HAS_LOCK;
 			else {
-				if (timeout_msec(timeout) < 0)
+				if (timeout.tv_sec && timeout_msec(timeout) < 0)
 					msg.body.status |= FE_TIMEDOUT;
 				if (tune_tries & 4)
 					msg.body.status |= FE_HAS_SIGNAL;
@@ -630,12 +641,7 @@ void satipVtuner::vtunerEvent()
 
 		case MSG_GET_TUNE_SETTINGS:
 			DEBUG(MSG_MAIN,"MSG_GET_TUNE_SETTINGS\n");
-			if (m_satip_rtp) {
-				m_satip_rtp->unset();
-			}
-			tune_tries = 0;
-			clock_gettime(CLOCK_MONOTONIC, &timeout);
-			timeout += 3000;
+			startTuneTimeout();
 			msg.body.tune_settings.min_delay_ms = 50; // let linux-tv api ask every 50ms for locked/unlocked state...
 			msg.body.tune_settings.step_size = 0;
 			msg.body.tune_settings.max_drift = 0;
