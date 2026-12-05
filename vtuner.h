@@ -201,6 +201,7 @@ class satipVtuner
 	int AllocateVtuner();
 	int openVtuner();
 
+	void startTuneTimeout();
 	void setProperty(struct vtuner_message* msg);
 	void setDiseqc(struct vtuner_message* msg);
 	void setPidList(struct vtuner_message* msg);
