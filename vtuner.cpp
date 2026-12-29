@@ -663,7 +663,9 @@ void vtunerFrontend::vtunerEvent()
 
 		case MSG_GET_PROPERTY:
 			DEBUG(MSG_MAIN,"[vtuner%d] MSG_GET_PROPERTY\n", m_index);
-			break;
+						if (msg.body.prop.cmd == DTV_FREQUENCY)
+							msg.body.prop.u.data = m_cfg->getRawFrequency();
+						break;
 
 		case MSG_GET_TUNE_SETTINGS:
 			DEBUG(MSG_MAIN,"[vtuner%d] MSG_GET_TUNE_SETTINGS\n", m_index);

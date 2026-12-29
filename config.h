@@ -103,6 +103,11 @@ public:
 	{
 		m_raw_frequency = hz;
 	}
+
+	unsigned int getRawFrequency() const
+	{
+		return m_raw_frequency;
+	}
 	void setModsys(int system) 
 	{
 		m_msys = system;
