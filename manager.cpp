@@ -21,6 +21,9 @@
 #include <string>
 
 #include "manager.h"
+#ifdef HAVE_HDHOMERUN
+#include "hdhrsession.h"
+#endif
 #include "session.h"
 #include "option.h"
 #include "log.h"
@@ -45,7 +48,7 @@ sessionManager::~sessionManager()
 	}
 }
 
-int sessionManager::satipStart()
+int sessionManager::start()
 {
 	if (m_satip_opt.isEmpty())
 		return -1;
@@ -56,19 +59,28 @@ int sessionManager::satipStart()
 		if (it->second.isAvailable())
 		{
 			DEBUG(MSG_MAIN, "try connect : [%d] type : %s, ip : %s, fe_type : %d\n", it->first, it->second.m_vtuner_type.c_str(), it->second.m_ipaddr.c_str(), it->second.m_fe_type);
-			satipSessionCreate(it->second.m_ipaddr.c_str(), it->second.m_fe_type, it->second.m_port.c_str(), &(it->second));
+			if (it->second.m_vtuner_type == "hdhomerun")
+			{
+#ifdef HAVE_HDHOMERUN
+				hdhrSessionCreate(it->first, it->second.m_fe_type, &(it->second));
+#else
+				WARN(MSG_MAIN, "[%d] built without the hdhomerun backend\n", it->first);
+#endif
+			}
+			else
+				satipSessionCreate(it->first, it->second.m_ipaddr.c_str(), it->second.m_fe_type, it->second.m_port.c_str(), &(it->second));
 		}
 	}
 
 	return 0;
 }
 
-int sessionManager::satipSessionCreate(const char* ipaddr, int fe_type, const char *port, vtunerOpt* settings)
+int sessionManager::satipSessionCreate(int slot, const char* ipaddr, int fe_type, const char *port, vtunerOpt* settings)
 {
 	int ok = 0;
 
 	Session* session;
-	session = new satipSession( ipaddr, (port[0] == 0) ? default_port: port , fe_type, settings, ok);
+	session = new satipSession(slot, ipaddr, (port[0] == 0) ? default_port: port , fe_type, settings, ok);
 	if (!ok) 
 	{
 		DEBUG(MSG_MAIN, "Session init failed!\n");
@@ -86,6 +98,27 @@ int sessionManager::satipSessionCreate(const char* ipaddr, int fe_type, const ch
 
 	return 0;
 }
+
+#ifdef HAVE_HDHOMERUN
+int sessionManager::hdhrSessionCreate(int slot, int fe_type, vtunerOpt* settings)
+{
+	int ok = 0;
+
+	Session* session = new hdhrSession(slot, fe_type, settings, ok);
+	if (!ok)
+	{
+		DEBUG(MSG_MAIN, "hdhomerun session init failed!\n");
+		delete session;
+		return -1;
+	}
+
+	addSession(session);
+	session->start();
+
+	DEBUG(MSG_MAIN, "hdhomerun session started (fe_type %d)\n", fe_type);
+	return 0;
+}
+#endif
 
 void sessionManager::sessionStart()
 {

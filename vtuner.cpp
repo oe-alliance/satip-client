@@ -74,49 +74,73 @@ static inline int64_t timeout_msec ( const timespec & orig )
 	return timeout_msec(orig, now);
 }
 
-satipVtuner::satipVtuner(satipConfig* satip_cfg)
+vtunerFrontend::vtunerFrontend(tunerConfig* cfg, const char* backend_name, int index)
 	:m_fd(-1), m_ioctl_offset(0), m_openok(false), tune_tries(0), timeout(), m_tone(SEC_TONE_OFF)
 {
-	DEBUG(MSG_MAIN,"Create SATIP VTUNER.\n");
-	m_satip_cfg = satip_cfg;
-	m_satip_rtp = NULL;
+	DEBUG(MSG_MAIN,"Create %s VTUNER.\n", backend_name);
+	m_cfg = cfg;
+	m_backend_name = backend_name;
+	m_index = index;
+	m_status = NULL;
 	m_openok = !openVtuner();
 	if (!m_openok)
 		ERROR(MSG_MAIN,"vtuner control failed\n");
 }
 
-satipVtuner::~satipVtuner()
+vtunerFrontend::~vtunerFrontend()
 {
 	if (m_fd >= 0)
 		close(m_fd);
 
-	DEBUG(MSG_MAIN,"Destruct SATIP VTUNER.\n");
+	DEBUG(MSG_MAIN,"Destruct %s VTUNER.\n", m_backend_name.c_str());
 }
 
-int satipVtuner::AllocateVtuner()
+/*
+ * The config index is the vtuner number. Not every driver refuses a second
+ * open of a device in use, so picking the first one that opens can put two
+ * sessions on one message queue.
+ */
+int vtunerFrontend::AllocateVtuner(int index)
 {
-	int vtuner_fd = -1;
-	int vtuner_index = 0;
 	char filename[128];
+	int vtuner_fd = -1;
 
-	while( vtuner_fd < 0)
+	if (index >= 0)
 	{
-		sprintf(filename, "%s%d", vtuner_path, vtuner_index);
-		if (access (filename, 0) != 0)	break;
+		snprintf(filename, sizeof(filename), "%s%d", vtuner_path, index);
+		vtuner_fd = open(filename, O_RDWR);
+		if (vtuner_fd >= 0)
+		{
+			DEBUG(MSG_MAIN, "Allocate vtuner %s\n", filename);
+			return vtuner_fd;
+		}
+
+		WARN(MSG_MAIN, "cannot open %s (%m), taking any free one\n", filename);
+	}
+
+	/* no index, or that device is not there */
+	int vtuner_index = 0;
+	while (vtuner_fd < 0)
+	{
+		snprintf(filename, sizeof(filename), "%s%d", vtuner_path, vtuner_index);
+		if (access(filename, F_OK) != 0)
+			break;
 
 		vtuner_fd = open(filename, O_RDWR);
-		if (vtuner_fd < 0)	vtuner_index++;
+		if (vtuner_fd < 0)
+			vtuner_index++;
 	}
 
 	if (vtuner_fd < 0)
 		return -1;
 
 	DEBUG(MSG_MAIN, "Allocate vtuner %s%d\n", vtuner_path, vtuner_index);
+	m_index = vtuner_index;
 
 	return vtuner_fd;
 }
 
-int satipVtuner::openVtuner()
+int vtunerFrontend::openVtuner()
 {
 	int fd;
 	int result;
@@ -125,7 +149,7 @@ int satipVtuner::openVtuner()
 	int fe_type = -1;
 	char fe_type_str[8];
 
-	fd = AllocateVtuner();
+	fd = AllocateVtuner(m_index);
 
 	if (fd == -1)
 	{
@@ -135,12 +159,12 @@ int satipVtuner::openVtuner()
 
 	m_fd = fd;
 
-	fe_type = m_satip_cfg->getFeType();
+	fe_type = m_cfg->getFeType();
 
 	switch (fe_type)
 	{
 		case FE_TYPE_SAT:
-			strncpy(fe_info.name, "SAT>IP DVB-S2 VTUNER", sizeof(fe_info.name));
+			snprintf(fe_info.name, sizeof(fe_info.name), "%s DVB-S2 VTUNER", m_backend_name.c_str());
 			strcpy(fe_type_str, "DVB-S2");
 			fe_info.type = FE_QPSK;
 			fe_info.frequency_min=925000;
@@ -159,7 +183,7 @@ int satipVtuner::openVtuner()
 			break;
 
 		case FE_TYPE_CABLE:
-			strncpy(fe_info.name, "SAT>IP DVB-C VTUNER", sizeof(fe_info.name));
+			snprintf(fe_info.name, sizeof(fe_info.name), "%s DVB-C VTUNER", m_backend_name.c_str());
 			strcpy(fe_type_str,"DVB-C");
 			fe_info.type = FE_QAM;
 			fe_info.frequency_min=51000000;
@@ -176,7 +200,7 @@ int satipVtuner::openVtuner()
 			break;
 
 		case FE_TYPE_TERRESTRIAL:
-			strncpy(fe_info.name, "SAT>IP DVB-T VTUNER", sizeof(fe_info.name));
+			snprintf(fe_info.name, sizeof(fe_info.name), "%s DVB-T VTUNER", m_backend_name.c_str());
 			strcpy(fe_type_str,"DVB-T");
 			fe_info.type = FE_OFDM;
 			fe_info.frequency_min=0;
@@ -292,16 +316,16 @@ error:
 	DTV_INVERSION	
 	DTV_SCRAMBLING_SEQUENCE_INDEX
 */
-void satipVtuner::startTuneTimeout()
+void vtunerFrontend::startTuneTimeout()
 {
-	if (m_satip_rtp)
-		m_satip_rtp->unset();
+	if (m_status)
+		m_status->unset();
 	tune_tries = 0;
 	clock_gettime(CLOCK_MONOTONIC, &timeout);
 	timeout += 3000;
 }
 
-void satipVtuner::setProperty(struct vtuner_message* msg)
+void vtunerFrontend::setProperty(struct vtuner_message* msg)
 {
 	struct dtv_property prop = msg->body.prop;
 	__u32 cmd = prop.cmd;
@@ -311,10 +335,12 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 	{
 		case DTV_FREQUENCY:
 		{
-			DEBUG(MSG_MAIN,"DTV_FREQUENCY : %d\n",(unsigned int)data);
+			DEBUG(MSG_MAIN,"[vtuner%d] DTV_FREQUENCY : %d\n", m_index, (unsigned int)data);
+
+			m_cfg->setRawFrequency((unsigned int)data);
 
 			unsigned int freq = 0;
-			if ( m_satip_cfg->getFeType() == FE_TYPE_SAT) // Khz to Mhz
+			if ( m_cfg->getFeType() == FE_TYPE_SAT) // Khz to Mhz
 			{
 				freq = (unsigned int)data/100;
 
@@ -334,21 +360,21 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 				freq = (unsigned int)data/100000;
 			}
 
-			m_satip_cfg->setFrequency(freq);
+			m_cfg->setFrequency(freq);
 			break;
 		}
 
 		case DTV_DELIVERY_SYSTEM:
 		{
 			DEBUG(MSG_MAIN,"DTV_DELIVERY_SYSTEM : %d\n",(int)data);
-			m_satip_cfg->setModsys(data);
+			m_cfg->setModsys(data);
 			break;
 		}
 
 		case DTV_MODULATION:
 		{
 			DEBUG(MSG_MAIN,"DTV_MODULATION : %d\n", data);
-			m_satip_cfg->setModtype(data);
+			m_cfg->setModtype(data);
 			break;
 		}
 
@@ -356,7 +382,7 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		{
 			DEBUG(MSG_MAIN,"DTV_SYMBOL_RATE : %d\n",(int)data);
 			int symrate = (unsigned int)data/1000;
-			m_satip_cfg->setSymrate(symrate);
+			m_cfg->setSymrate(symrate);
 			break;
 		}
 
@@ -367,7 +393,7 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 			int fec = data & 31;
 			if (fec <= FEC_9_10)
 			{
-				m_satip_cfg->setFec(fec);
+				m_cfg->setFec(fec);
 			}
 			else
 			{
@@ -380,14 +406,14 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		case DTV_ROLLOFF:
 		{
 			DEBUG(MSG_MAIN,"DTV_ROLLOFF : %d\n",(int)data);
-			m_satip_cfg->setRolloff(data);
+			m_cfg->setRolloff(data);
 			break;
 		}
 
 		case DTV_PILOT:
 		{
 			DEBUG(MSG_MAIN,"DTV_PILOT : %d\n",(int)data);
-			m_satip_cfg->setPilots(data);
+			m_cfg->setPilots(data);
 			break;
 		}
 
@@ -396,14 +422,14 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 			DEBUG(MSG_MAIN,"DTV_TUNE \n");
 			// Some vtuners send DTV_TUNE without requesting MSG_GET_TUNE_SETTINGS.
 			startTuneTimeout();
-			m_satip_cfg->setChannelChanged();
+			m_cfg->setChannelChanged();
 			break;
 		}
 
 		case DTV_CLEAR:
 		{
 			DEBUG(MSG_MAIN,"DTV_CLEAR \n");
-			m_satip_cfg->clearProperty();
+			m_cfg->clearProperty();
 			break;
 		}
 
@@ -411,7 +437,7 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		{
 			DEBUG(MSG_MAIN,"DTV_CODE_RATE_LP \n");
 			fe_code_rate_t fec_inner = FEC_AUTO;
-			m_satip_cfg->setFec(fec_inner);
+			m_cfg->setFec(fec_inner);
 			break;
 		}
 
@@ -419,21 +445,21 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 		{
 			DEBUG(MSG_MAIN,"DTV_CODE_RATE_HP \n");
 			fe_code_rate_t fec_inner = FEC_AUTO;
-			m_satip_cfg->setFec(fec_inner);
+			m_cfg->setFec(fec_inner);
 			break;
 		}
 
 		case DTV_TRANSMISSION_MODE:
 		{
 			DEBUG(MSG_MAIN,"DTV_TRANSMISSION_MODE : %d\n",(int)data);
-			m_satip_cfg->setTransmode(data);
+			m_cfg->setTransmode(data);
 			break;
 		}
 
 		case DTV_GUARD_INTERVAL:
 		{
 			DEBUG(MSG_MAIN,"DTV_GUARD_INTERVAL : %d\n",(int)data);
-			m_satip_cfg->setGuardInterval(data);
+			m_cfg->setGuardInterval(data);
 			break;
 		}
 
@@ -445,8 +471,8 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 
 		case DTV_BANDWIDTH_HZ:
 		{
-			DEBUG(MSG_MAIN,"DTV_BANDWIDTH_HZ : %d\n",(int)data);
-			m_satip_cfg->setBandwidth(data);
+			DEBUG(MSG_MAIN,"[vtuner%d] DTV_BANDWIDTH_HZ : %d\n", m_index, (int)data);
+			m_cfg->setBandwidth(data);
 			break;
 		}
 
@@ -454,7 +480,7 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 			DEBUG(MSG_MAIN,"DTV_STREAM_ID : %d\n",(int)data);
 		{
 			unsigned int plp = (unsigned int)data;
-			m_satip_cfg->setPLP(plp);
+			m_cfg->setPLP(plp);
 			break;
 		}
 
@@ -469,7 +495,7 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 			DEBUG(MSG_MAIN,"DTV_SCRAMBLING_SEQUENCE_INDEX : %d\n",(int)data);
 		{
 			unsigned int pls_code = (unsigned int)data;
-			m_satip_cfg->setPLScode(pls_code);
+			m_cfg->setPLScode(pls_code);
 			break;
 		}
 
@@ -481,7 +507,7 @@ void satipVtuner::setProperty(struct vtuner_message* msg)
 	}
 }
 
-void satipVtuner::setDiseqc(struct vtuner_message* msg)
+void vtunerFrontend::setDiseqc(struct vtuner_message* msg)
 {
 	struct dvb_diseqc_master_cmd* cmd=&msg->body.diseqc_master_cmd;
 
@@ -503,16 +529,16 @@ void satipVtuner::setDiseqc(struct vtuner_message* msg)
 		if ( (data & 0x02) == 0x02 )
 		{
 			voltage = SEC_VOLTAGE_18;
-			m_satip_cfg->setVoltage(SEC_VOLTAGE_18);
+			m_cfg->setVoltage(SEC_VOLTAGE_18);
 		}
 		else if ( (data & 0x22) == 0x20 )
 		{
 			voltage = SEC_VOLTAGE_13;
-			m_satip_cfg->setVoltage(SEC_VOLTAGE_13);
+			m_cfg->setVoltage(SEC_VOLTAGE_13);
 		}
 
 		int position = ( (data & 0x0c) >> 2) + 1;
-		m_satip_cfg->setPosition(position);
+		m_cfg->setPosition(position);
 
 		DEBUG(MSG_MAIN,"SEC_TONE : %s, SEC_VOLTAGE : %s, pos : %d\n", m_tone == SEC_TONE_ON ? "ON" : "OFF",
 			voltage == SEC_VOLTAGE_13 ? "V" : voltage == SEC_VOLTAGE_18 ? "H" : "?", position);
@@ -523,19 +549,19 @@ void satipVtuner::setDiseqc(struct vtuner_message* msg)
 		u8 data=cmd->msg[3];
 
 		int position = (data & 0x0F) + 1;
-		m_satip_cfg->setPosition(position);
+		m_cfg->setPosition(position);
 
 		DEBUG(MSG_MAIN,"uncommitted switch pos : %d\n", position);
 	}
 }
 
-void satipVtuner::setPidList(struct vtuner_message* msg)
+void vtunerFrontend::setPidList(struct vtuner_message* msg)
 {
 	u16* pid_list = msg->body.pidlist;
-	m_satip_cfg->updatePidList(pid_list);
+	m_cfg->updatePidList(pid_list);
 }
 
-void satipVtuner::vtunerEvent()
+void vtunerFrontend::vtunerEvent()
 {
 	struct vtuner_message  msg;
 
@@ -549,7 +575,7 @@ void satipVtuner::vtunerEvent()
 			DEBUG(MSG_MAIN,"MSG_SET_PROPERTY old Mode\n");
 			setProperty(&msg);
 #else
-			DEBUG(MSG_MAIN,"MSG_SET_FRONTEND skip..\n");
+			DEBUG(MSG_MAIN,"[vtuner%d] MSG_SET_FRONTEND skip..\n", m_index);
 #endif
 			++tune_tries;
 			break;
@@ -565,7 +591,7 @@ void satipVtuner::vtunerEvent()
 
 		case MSG_SET_VOLTAGE:
 			DEBUG(MSG_MAIN,"MSG_SET_VOLTAGE: %d\n",msg.body.voltage);
-			m_satip_cfg->setVoltage(msg.body.voltage);
+			m_cfg->setVoltage(msg.body.voltage);
 			break;
 
 		case MSG_PIDLIST:
@@ -577,7 +603,7 @@ void satipVtuner::vtunerEvent()
 		case MSG_READ_STATUS:
 			msg.body.status = 0;
 			//INFO(MSG_MAIN,"MSG_READ_STATUS\n");
-			if (m_satip_rtp && m_satip_rtp->getHasLock())
+			if (m_status && m_status->hasLock())
 				msg.body.status = FE_HAS_LOCK;
 			else {
 				if (timeout.tv_sec && timeout_msec(timeout) < 0)
@@ -593,14 +619,14 @@ void satipVtuner::vtunerEvent()
 
 		case MSG_READ_SIGNAL_STRENGTH:
 			//INFO(MSG_MAIN,"MSG_READ_SIGNAL_STRENGTH %d -> %d\n", msg.body.ss, rtcp_data.signalStrength);
-			if (m_satip_rtp)
-				msg.body.ss = (u16)m_satip_rtp->getSignalStrength();
+			if (m_status)
+				msg.body.ss = (u16)m_status->getSignalStrength();
 			break;
 
 		case MSG_READ_SNR:
-			//INFO(MSG_MAIN,"MSG_READ_SNR %d -> %d\n", msg.body.snr, m_satip_cfg->satip_get_signal_quality());
-			if (m_satip_rtp)
-				msg.body.snr = (u16)m_satip_rtp->getSignalStrength() * (u16)m_satip_rtp->getSignalQuality() / 65535;
+			//INFO(MSG_MAIN,"MSG_READ_SNR %d -> %d\n", msg.body.snr, m_cfg->satip_get_signal_quality());
+			if (m_status)
+				msg.body.snr = (u16)m_status->getSignalStrength() * (u16)m_status->getSignalQuality() / 65535;
 			break;
 
 		case MSG_READ_UCBLOCKS:
@@ -611,9 +637,9 @@ void satipVtuner::vtunerEvent()
 		case MSG_SEND_DISEQC_BURST:
 			DEBUG(MSG_MAIN,"MSG_SEND_DISEQC_BURST\n");
 			if ( msg.body.burst == SEC_MINI_A )
-				m_satip_cfg->setPosition(1);
+				m_cfg->setPosition(1);
 			else if ( msg.body.burst == SEC_MINI_B )
-				m_satip_cfg->setPosition(2);
+				m_cfg->setPosition(2);
 			else
 				ERROR(MSG_MAIN,"invalid diseqc burst %d\n",msg.body.burst);
 			break;
@@ -631,16 +657,16 @@ void satipVtuner::vtunerEvent()
 			break;
 
 		case MSG_SET_PROPERTY:
-			DEBUG(MSG_MAIN,"MSG_SET_PROPERTY\n");
+			DEBUG(MSG_MAIN,"[vtuner%d] MSG_SET_PROPERTY\n", m_index);
 			setProperty(&msg);
 			break;
 
 		case MSG_GET_PROPERTY:
-			DEBUG(MSG_MAIN,"MSG_GET_PROPERTY\n");
+			DEBUG(MSG_MAIN,"[vtuner%d] MSG_GET_PROPERTY\n", m_index);
 			break;
 
 		case MSG_GET_TUNE_SETTINGS:
-			DEBUG(MSG_MAIN,"MSG_GET_TUNE_SETTINGS\n");
+			DEBUG(MSG_MAIN,"[vtuner%d] MSG_GET_TUNE_SETTINGS\n", m_index);
 			startTuneTimeout();
 			msg.body.tune_settings.min_delay_ms = 50; // let linux-tv api ask every 50ms for locked/unlocked state...
 			msg.body.tune_settings.step_size = 0;
@@ -648,7 +674,7 @@ void satipVtuner::vtunerEvent()
 			break;
 
 		default:
-			DEBUG(MSG_MAIN,"MSG_UNKNOWN: %d\n", msg.type);
+			DEBUG(MSG_MAIN,"[vtuner%d] MSG_UNKNOWN: %d\n", m_index, msg.type);
 			break;
 	}
 
