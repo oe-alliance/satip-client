@@ -247,10 +247,36 @@ int vtunerFrontend::openVtuner()
 	}
 
 #if DVB_VER_ATLEAST(5, 5)
-	/* set delsys */
+	/*
+	 * Dreambox legacy vtuner uses ioctls 7 and 8 as a multi-mode
+	 * interface:
+	 *
+	 *   7: number of modes, only 2 or 3 are accepted
+	 *   8: array of 32-byte mode names
+	 *
+	 * The extended interface uses VTUNER_SET_DELSYS.
+	 */
+	if (VTUNER_SET_NAME + m_ioctl_offset == 3 &&
+	    fe_type == FE_TYPE_TERRESTRIAL)
+	{
+		char modes[2][32];
+
+		memset(modes, 0, sizeof(modes));
+		strncpy(modes[0], "DVB-T", sizeof(modes[0]) - 1);
+		strncpy(modes[1], "DVB-T2", sizeof(modes[1]) - 1);
+
+		if (ioctl(fd, 7, 2) < 0)
+			WARN(MSG_MAIN, "VTUNER_SET_NUM_MODES failed: %s\n", strerror(errno));
+		else if (ioctl(fd, 8, modes) < 0)
+			WARN(MSG_MAIN, "VTUNER_SET_MODES failed: %s\n", strerror(errno));
+		else
+			INFO(MSG_MAIN, "Dreambox legacy vtuner modes: DVB-T, DVB-T2\n");
+	}
+	else
 	{
 		u32 ncaps = 0;
 		struct dtv_property p[1];
+
 		p[0].cmd = DTV_ENUM_DELSYS;
 		memset(p[0].u.buffer.data, 0, sizeof(p[0].u.buffer.data));
 
@@ -272,8 +298,9 @@ int vtunerFrontend::openVtuner()
 					p[0].u.buffer.data[ncaps++] = SYS_DVBT2;
 				break;
 		}
-	//		p[0].u.buffer.len = ncaps;
-		if (ioctl(fd, VTUNER_SET_DELSYS + m_ioctl_offset, p[0].u.buffer.data) < 0)
+
+		if (ioctl(fd, VTUNER_SET_DELSYS + m_ioctl_offset,
+			  p[0].u.buffer.data) < 0)
 			WARN(MSG_MAIN, "VTUNER_SET_DELSYS failed: %s\n", strerror(errno));
 	}
 #endif
@@ -663,7 +690,9 @@ void vtunerFrontend::vtunerEvent()
 
 		case MSG_GET_PROPERTY:
 			DEBUG(MSG_MAIN,"[vtuner%d] MSG_GET_PROPERTY\n", m_index);
-			break;
+						if (msg.body.prop.cmd == DTV_FREQUENCY)
+							msg.body.prop.u.data = m_cfg->getRawFrequency();
+						break;
 
 		case MSG_GET_TUNE_SETTINGS:
 			DEBUG(MSG_MAIN,"[vtuner%d] MSG_GET_TUNE_SETTINGS\n", m_index);
