@@ -36,14 +36,17 @@ class sessionManager
 	std::list<Session*> m_sessions;
 	optParser m_satip_opt;
 
-	int satipSessionCreate(const char* ipaddr, int fe_type, const char *port, vtunerOpt* settings);
+	int satipSessionCreate(int slot, const char* ipaddr, int fe_type, const char *port, vtunerOpt* settings);
+#ifdef HAVE_HDHOMERUN
+	int hdhrSessionCreate(int slot, int fe_type, vtunerOpt* settings);
+#endif
 	void addSession(Session* session) { m_sessions.push_back(session); }
 
 public:
 	sessionManager();
 	virtual ~sessionManager();
 
-	int satipStart();
+	int start();
 	void sessionStart();
 	void sessionJoin();
 	void sessionStop();

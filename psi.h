@@ -4,7 +4,7 @@
  * A CI(+) CAM never opens demux filters of its own, so over SAT>IP the ECM/EMM
  * pids have to be requested explicitly or the CAM cannot descramble. This
  * parser taps the incoming TS and reports the ca pids of the active services
- * back to satipConfig. See README.md for the details.
+ * back to tunerConfig. See README.md for the details.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -28,7 +28,7 @@
 #include <time.h>
 #include <pthread.h>
 
-class satipConfig;
+class tunerConfig;
 
 #define TS_PACKET_SIZE			188
 #define PSI_MAX_SECTION_LEN		4096
@@ -41,7 +41,7 @@ class satipConfig;
 class satipPSI
 {
 public:
-	satipPSI(satipConfig* cfg, bool emm_enabled, const std::set<int>& caid_filter, int tuner_id);
+	satipPSI(tunerConfig* cfg, bool emm_enabled, const std::set<int>& caid_filter, int tuner_id);
 	virtual ~satipPSI();
 
 	/* retune: forget everything we learned */
@@ -72,7 +72,7 @@ private:
 		pmt_info(): version(-1) {}
 	};
 
-	satipConfig* m_cfg;
+	tunerConfig* m_cfg;
 	bool m_emm_enabled;
 	int m_tuner_id;
 	std::set<int> m_caid_filter;
@@ -82,7 +82,7 @@ private:
 
 	std::set<int> m_joined_pids;	/* pids requested by the kernel/enigma2 */
 	std::set<int> m_watched_pids;	/* pids we run the section parser on */
-	std::set<int> m_derived_pids;	/* what we last reported to satipConfig */
+	std::set<int> m_derived_pids;	/* what we last reported to tunerConfig */
 
 	int m_pat_version;
 	int m_cat_version;

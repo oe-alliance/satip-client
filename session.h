@@ -41,7 +41,7 @@ public:
 class satipSession:public Session
 {
 	satipConfig* m_satip_config;
-	satipVtuner* m_satip_vtuner;
+	vtunerFrontend* m_satip_vtuner;
 	satipRTP* m_satip_rtp;
 	satipRTSP* m_satip_rtsp;
 	pthread_t m_session_thread;
@@ -52,7 +52,8 @@ class satipSession:public Session
 	static void *thread_wrapper(void *ptr);
 
 public:
-	satipSession(const char* host,
+	satipSession(int slot,
+							const char* host,
 							const char* rtsp_port,
 							int fe_type,
 							vtunerOpt* m_settings,

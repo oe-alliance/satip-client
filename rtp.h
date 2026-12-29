@@ -22,9 +22,11 @@
 
 #include <pthread.h>
 
+#include "tunerstatus.h"
+
 class satipPSI;
 
-class satipRTP
+class satipRTP : public tunerStatus
 {
 	int m_vtuner_fd;;
 	int m_rtp_port;
@@ -67,7 +69,7 @@ public:
 	void run();
 	void stop();
 
-	int getHasLock() { return m_hasLock; }
+	bool hasLock() { return m_hasLock; }
 	int getSignalStrength() { return m_signalStrength; }
 	int getSignalQuality() { return m_signalQuality; }
 };

@@ -75,11 +75,11 @@ typedef enum
 	CONFIG_STATUS_PID_CHANGED
 }t_pid_status;
 
-class satipConfig
+class tunerConfig
 {
 public:
-	satipConfig(int fe_type, vtunerOpt* settings);
-	virtual ~satipConfig();
+	tunerConfig(int fe_type, vtunerOpt* settings);
+	virtual ~tunerConfig();
 
 	bool isTcpData() {return m_settings->m_tcpdata;}
 	int getFeType() {return m_fe_type;}
@@ -96,6 +96,12 @@ public:
 	void setFrequency(unsigned int freq) 
 	{ 
 		m_frequency = freq;
+	}
+
+	/* DTV_FREQUENCY unscaled; setFrequency() above is SAT>IP specific */
+	void setRawFrequency(unsigned int hz)
+	{
+		m_raw_frequency = hz;
 	}
 	void setModsys(int system) 
 	{
@@ -163,11 +169,7 @@ public:
 	void updatePidList(u16* new_pid_list);
 	void updatePidStatus();
 
-	/* write RTSP message */
-	std::string getSetupData();
-	std::string getPlayData();
-
-private:
+protected:
 	int m_fe_type;
 
 	typedef enum
@@ -204,6 +206,7 @@ private:
 	/* frontend params */
 	int m_signal_source;
 	unsigned int m_frequency;
+	unsigned int m_raw_frequency;
 	int m_pol;
 	int m_rolloff;
 	int m_msys; // dvbs, dvbs2
@@ -225,8 +228,6 @@ private:
 	t_lnb_onoff m_lnb_voltage_onoff;
 	
 	vtunerOpt* m_settings;
-
-	std::string getTuningData();
 };
 
 #endif /* _CONFIG_H_ */

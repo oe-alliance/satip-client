@@ -21,7 +21,7 @@
 #define __RTSP_H__
 
 #include "timer.h"
-#include "config.h"
+#include "satipconfig.h"
 #include "rtp.h"
 #include <string>
 

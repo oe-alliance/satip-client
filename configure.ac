@@ -18,6 +18,25 @@ AC_PROG_RANLIB
 AC_CHECK_LIB([pthread], [main])
 AC_CHECK_LIB([rt], [main])
 
+# The HDHomeRun backend needs libhdhomerun. It is left out when the library
+# is missing, unless it was asked for explicitly.
+AC_ARG_ENABLE([hdhomerun],
+	[AS_HELP_STRING([--disable-hdhomerun], [build without the HDHomeRun backend])],
+	[enable_hdhomerun="$enableval"], [enable_hdhomerun=auto])
+
+have_hdhomerun=no
+if test "x$enable_hdhomerun" != "xno"; then
+	AC_CHECK_LIB([hdhomerun], [hdhomerun_device_create],
+		[have_hdhomerun=yes], [have_hdhomerun=no])
+	if test "x$enable_hdhomerun" = "xyes" -a "x$have_hdhomerun" = "xno"; then
+		AC_MSG_ERROR([libhdhomerun not found, required by --enable-hdhomerun])
+	fi
+fi
+if test "x$have_hdhomerun" = "xyes"; then
+	AC_DEFINE(HAVE_HDHOMERUN, 1, [build the HDHomeRun backend])
+fi
+AM_CONDITIONAL([HAVE_HDHOMERUN], [test "x$have_hdhomerun" = "xyes"])
+
 # Checks for header files.
 AC_CHECK_HEADERS([arpa/inet.h fcntl.h netdb.h netinet/in.h stdlib.h string.h sys/ioctl.h sys/socket.h sys/time.h syslog.h unistd.h])
 
