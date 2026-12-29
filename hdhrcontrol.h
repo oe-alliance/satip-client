@@ -25,12 +25,13 @@
 #include "tunerstatus.h"
 
 struct hdhomerun_device_t;
+class hdhrStream;
 
 /* one physical tuner of one hdhomerun, driven from the session thread */
 class hdhrControl : public tunerStatus
 {
 public:
-	hdhrControl(hdhrConfig* config, vtunerOpt* settings, int stream_port);
+	hdhrControl(hdhrConfig* config, vtunerOpt* settings, hdhrStream* stream);
 	virtual ~hdhrControl();
 
 	/* called once per session loop iteration */
@@ -49,6 +50,7 @@ private:
 	bool claimTuner();
 	void releaseTuner();
 	bool applyChannel();
+	void switchToHttp();
 	const std::string& supportedChannelmaps();
 	void applyFilter();
 	bool applyTarget();
@@ -57,7 +59,13 @@ private:
 
 	hdhrConfig* m_config;
 	vtunerOpt* m_settings;
-	int m_stream_port;
+	hdhrStream* m_stream;
+	int m_transport;               /* what was configured */
+	bool m_http;                   /* what we are using now */
+	int64_t m_lock_deadline;       /* auto: when to give up on the device protocol */
+	unsigned int m_device_ip;
+	std::string m_base_url;        /* the api, not the stream port */
+	bool m_legacy;                 /* no http on this one */
 
 	struct hdhomerun_device_t* m_device;
 	int m_tuner;              /* physical tuner in use, -1 when none */

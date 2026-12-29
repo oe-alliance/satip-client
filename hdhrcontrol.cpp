@@ -24,10 +24,16 @@
 #include <hdhomerun/hdhomerun.h>
 
 #include "hdhrcontrol.h"
+#include "hdhrstream.h"
 #include "log.h"
 
 #define STATUS_POLL_INTERVAL	500
 #define OPEN_RETRY_INTERVAL	5000
+/* the device serves the stream here, and reports nothing about the signal */
+#define HTTP_STREAM_PORT	5004
+#define HTTP_ASSUMED_SIGNAL	(65535 * 3 / 4)
+/* auto: how long the device protocol gets to produce a lock */
+#define FALLBACK_TIMEOUT	4000
 #define MAX_DISCOVER_DEVICES	8
 
 static int64_t now_msec()
@@ -46,8 +52,10 @@ static int scale_percent(unsigned int percent)
 	return (int)(percent * 65535 / 100);
 }
 
-hdhrControl::hdhrControl(hdhrConfig* config, vtunerOpt* settings, int stream_port)
-	:m_config(config), m_settings(settings), m_stream_port(stream_port),
+hdhrControl::hdhrControl(hdhrConfig* config, vtunerOpt* settings, hdhrStream* stream)
+	:m_config(config), m_settings(settings), m_stream(stream),
+	m_transport(settings->m_hdhr_transport), m_http(false),
+	m_lock_deadline(0), m_device_ip(0), m_legacy(false),
 	m_device(NULL), m_tuner(-1), m_tuner_count(0), m_target_set(false),
 	m_has_lock(false), m_signal_strength(0), m_signal_quality(0),
 	m_next_status_poll(0), m_next_open_retry(0)
@@ -73,7 +81,7 @@ void hdhrControl::closeDevice()
 
 void hdhrControl::stopStreaming()
 {
-	if (!m_device)
+	if (!m_device || m_http)
 		return;
 
 	hdhomerun_device_set_tuner_target(m_device, "none");
@@ -104,6 +112,9 @@ bool hdhrControl::openDevice()
 
 	struct hdhomerun_discover_device_t* dev = &found[0];
 	m_tuner_count = dev->tuner_count;
+	m_device_ip = dev->ip_addr;
+	m_base_url = dev->base_url;
+	m_legacy = dev->is_legacy;
 
 	struct in_addr addr;
 	addr.s_addr = htonl(dev->ip_addr);
@@ -118,6 +129,14 @@ bool hdhrControl::openDevice()
 	}
 
 	INFO(MSG_HW, "device channelmaps: %s\n", supportedChannelmaps().c_str());
+
+	/* a legacy device has no http, whatever was configured */
+	m_http = (m_transport == HDHR_TRANSPORT_HTTP) && !m_legacy;
+
+	if (m_transport == HDHR_TRANSPORT_HTTP && m_legacy)
+		ERROR(MSG_HW, "legacy device serves no http, using the device protocol\n");
+	else if (!m_legacy)
+		INFO(MSG_HW, "http base url %s\n", m_base_url.c_str());
 
 	return true;
 }
@@ -142,6 +161,13 @@ const std::string& hdhrControl::supportedChannelmaps()
 
 void hdhrControl::releaseTuner()
 {
+	if (m_http)
+	{
+		m_stream->clearSource();
+		m_channel_set.clear();
+		return;
+	}
+
 	if (!m_device || m_tuner < 0)
 		return;
 
@@ -193,8 +219,36 @@ bool hdhrControl::claimTuner()
 	return false;
 }
 
+/* "http://192.168.0.100:5004" as reported by discovery, with a fallback */
+/* auto only: the device protocol did not deliver, take the other way */
+void hdhrControl::switchToHttp()
+{
+	WARN(MSG_HW, "no lock over the device protocol, falling back to http\n");
+
+	releaseTuner();
+	m_http = true;
+
+	if (applyChannel())
+		pollStatus();
+}
+
 bool hdhrControl::applyChannel()
 {
+	if (m_http)
+	{
+		std::string path = m_config->getHttpPath();
+		if (path.empty())
+			return false;
+
+		struct in_addr addr;
+		addr.s_addr = htonl(m_device_ip);
+
+		INFO(MSG_HW, "tune %s\n", path.c_str());
+		m_stream->setSource(inet_ntoa(addr), HTTP_STREAM_PORT, path);
+		m_channel_set = path;
+		return true;
+	}
+
 	std::string channelmap = m_config->getChannelmap();
 	if (!channelmap.empty() && channelmap != m_channelmap_set)
 	{
@@ -251,7 +305,7 @@ bool hdhrControl::applyTarget()
 	addr.s_addr = htonl(local);
 
 	char target[64];
-	snprintf(target, sizeof(target), "udp://%s:%d", inet_ntoa(addr), m_stream_port);
+	snprintf(target, sizeof(target), "udp://%s:%d", inet_ntoa(addr), m_stream->getPort());
 
 	if (hdhomerun_device_set_tuner_target(m_device, target) <= 0)
 	{
@@ -266,6 +320,16 @@ bool hdhrControl::applyTarget()
 
 void hdhrControl::pollStatus()
 {
+	if (m_http)
+	{
+		/* http gives no signal values, a running stream is the whole
+		   evidence that the device locked */
+		m_has_lock = m_stream->isReceiving();
+		m_signal_strength = m_has_lock ? HTTP_ASSUMED_SIGNAL : 0;
+		m_signal_quality = m_has_lock ? HTTP_ASSUMED_SIGNAL : 0;
+		return;
+	}
+
 	struct hdhomerun_tuner_status_t status;
 
 	if (hdhomerun_device_get_tuner_status(m_device, NULL, &status) <= 0)
@@ -318,7 +382,7 @@ void hdhrControl::handleStatus()
 		unset();
 
 		/* claim on tune: a device drops the lock of an idle client */
-		if (m_tuner < 0 && !claimTuner())
+		if (!m_http && m_tuner < 0 && !claimTuner())
 		{
 			m_config->channelApplied();
 			m_next_open_retry = now + OPEN_RETRY_INTERVAL;
@@ -327,18 +391,29 @@ void hdhrControl::handleStatus()
 
 		if (!applyChannel())
 		{
-			/* do not spin on a channel the device will not take */
 			m_config->channelApplied();
+
+			/* the device refused the channel, http may still take it */
+			if (m_transport == HDHR_TRANSPORT_AUTO && !m_http && !m_legacy)
+				switchToHttp();
+
 			return;
 		}
 
 		m_config->channelApplied();
 
-		if (!m_target_set && !applyTarget())
-			return;
+		if (!m_http)
+		{
+			if (!m_target_set && !applyTarget())
+				return;
 
-		applyFilter();
-		m_config->pidsApplied();
+			applyFilter();
+			m_config->pidsApplied();
+		}
+
+		/* auto: give the device protocol a moment to produce a lock */
+		m_lock_deadline = (m_transport == HDHR_TRANSPORT_AUTO && !m_http && !m_legacy)
+			? now + FALLBACK_TIMEOUT : 0;
 
 		/* a device reports no lock for about a second after a tune */
 		pollStatus();
@@ -348,7 +423,7 @@ void hdhrControl::handleStatus()
 
 	if (channel_status == CONFIG_STATUS_CHANNEL_INVALID)
 	{
-		if (m_tuner >= 0)
+		if (m_http || m_tuner >= 0)
 		{
 			releaseTuner();
 			unset();
@@ -356,7 +431,7 @@ void hdhrControl::handleStatus()
 		return;
 	}
 
-	if (m_config->getPidStatus() == CONFIG_STATUS_PID_CHANGED)
+	if (!m_http && m_config->getPidStatus() == CONFIG_STATUS_PID_CHANGED)
 	{
 		applyFilter();
 		m_config->pidsApplied();
@@ -367,11 +442,18 @@ void hdhrControl::handleStatus()
 		m_next_status_poll = now + STATUS_POLL_INTERVAL;
 		pollStatus();
 	}
+
+	if (m_lock_deadline && now >= m_lock_deadline)
+	{
+		m_lock_deadline = 0;
+		if (!m_has_lock)
+			switchToHttp();
+	}
 }
 
 int hdhrControl::getPollTimeout()
 {
-	if (!m_device || m_tuner < 0)
+	if (!m_device || (!m_http && m_tuner < 0))
 		return OPEN_RETRY_INTERVAL;
 
 	int64_t remaining = m_next_status_poll - now_msec();

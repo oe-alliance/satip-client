@@ -111,6 +111,24 @@ void hdhrConfig::pidsApplied()
 	updatePidStatus();
 }
 
+/* The http form carries no modulation: the device takes the bandwidth
+ * from its own channel map. */
+std::string hdhrConfig::getHttpPath()
+{
+	if (!m_raw_frequency)
+		return "";
+
+	std::ostringstream path;
+
+	if (m_settings->m_hdhr_tuner >= 0)
+		path << "/tuner" << m_settings->m_hdhr_tuner;
+	else
+		path << "/auto";
+
+	path << "/ch" << m_raw_frequency;
+	return path.str();
+}
+
 std::string hdhrConfig::getChannelmap()
 {
 	if (!m_settings->m_hdhr_channelmap.empty())

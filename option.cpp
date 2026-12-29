@@ -133,6 +133,11 @@ void optParser::load()
 			else if (attr[0] == "full_mux")
 				m_settings[index].m_hdhr_full_mux = (attr[1] == "1");
 
+			else if (attr[0] == "transport")
+				m_settings[index].m_hdhr_transport =
+					(attr[1] == "http") ? HDHR_TRANSPORT_HTTP :
+					(attr[1] == "udp") ? HDHR_TRANSPORT_UDP : HDHR_TRANSPORT_AUTO;
+
 			else if (attr[0] == "ca_pids")
 				m_settings[index].m_ca_pids = (attr[1] == "1");
 
