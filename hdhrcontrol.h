@@ -47,7 +47,8 @@ public:
 private:
 	bool openDevice();
 	void closeDevice();
-	bool claimTuner();
+	bool claimTuner(int from = 0);
+	bool tryNextTuner();
 	void releaseTuner();
 	bool applyChannel();
 	void switchToHttp();
@@ -62,13 +63,15 @@ private:
 	hdhrStream* m_stream;
 	int m_transport;               /* what was configured */
 	bool m_http;                   /* what we are using now */
-	int64_t m_lock_deadline;       /* auto: when to give up on the device protocol */
+	int64_t m_lock_deadline;       /* when to give up on the tuner in use */
+	int64_t m_data_deadline;       /* locked: when to give up on data arriving */
 	unsigned int m_device_ip;
 	std::string m_base_url;        /* the api, not the stream port */
 	bool m_legacy;                 /* no http on this one */
 
 	struct hdhomerun_device_t* m_device;
 	int m_tuner;              /* physical tuner in use, -1 when none */
+	int m_tuner_first;        /* auto: the one the search started at */
 	unsigned int m_tuner_count;
 
 	std::string m_channelmaps;   /* what the device offers, read once */

@@ -34,6 +34,7 @@
 #define HTTP_ASSUMED_SIGNAL	(65535 * 3 / 4)
 /* auto: how long the device protocol gets to produce a lock */
 #define FALLBACK_TIMEOUT	4000
+#define DATA_FALLBACK_TIMEOUT	6000
 #define MAX_DISCOVER_DEVICES	8
 
 static int64_t now_msec()
@@ -55,7 +56,7 @@ static int scale_percent(unsigned int percent)
 hdhrControl::hdhrControl(hdhrConfig* config, vtunerOpt* settings, hdhrStream* stream)
 	:m_config(config), m_settings(settings), m_stream(stream),
 	m_transport(settings->m_hdhr_transport), m_http(false),
-	m_lock_deadline(0), m_device_ip(0), m_legacy(false),
+	m_lock_deadline(0), m_data_deadline(0), m_tuner_first(0), m_device_ip(0), m_legacy(false),
 	m_device(NULL), m_tuner(-1), m_tuner_count(0), m_target_set(false),
 	m_has_lock(false), m_signal_strength(0), m_signal_quality(0),
 	m_next_status_poll(0), m_next_open_retry(0)
@@ -161,6 +162,9 @@ const std::string& hdhrControl::supportedChannelmaps()
 
 void hdhrControl::releaseTuner()
 {
+	m_lock_deadline = 0;
+	m_data_deadline = 0;
+
 	if (m_http)
 	{
 		m_stream->clearSource();
@@ -182,9 +186,9 @@ void hdhrControl::releaseTuner()
 }
 
 /* hold a tuner with a lockkey; tuner:auto takes the first free one */
-bool hdhrControl::claimTuner()
+bool hdhrControl::claimTuner(int from)
 {
-	int first = 0;
+	int first = from;
 	int last = (int)m_tuner_count - 1;
 
 	if (m_settings->m_hdhr_tuner >= 0)
@@ -197,6 +201,8 @@ bool hdhrControl::claimTuner()
 			return false;
 		}
 	}
+
+	m_tuner_first = first;
 
 	for (int tuner = first; tuner <= last; tuner++)
 	{
@@ -217,6 +223,38 @@ bool hdhrControl::claimTuner()
 
 	ERROR(MSG_HW, "no free tuner on the device\n");
 	return false;
+}
+
+/* Leave a tuner that will not lock and take the next one of the device. */
+bool hdhrControl::tryNextTuner()
+{
+	if (m_settings->m_hdhr_tuner >= 0)
+		return false;          /* the slot named its tuner, respect that */
+
+	if (m_tuner < 0 || m_tuner + 1 > (int)m_tuner_count - 1)
+		return false;
+
+	int next = m_tuner + 1;
+	WARN(MSG_HW, "no lock on tuner %d, trying tuner %d\n", m_tuner, next);
+
+	releaseTuner();
+
+	if (!claimTuner(next))
+	{
+		/* nothing free beyond it: take the one we had back if we can */
+		claimTuner(m_tuner_first);
+		return false;
+	}
+
+	if (!applyChannel())
+		return false;
+
+	if (!m_target_set && !applyTarget())
+		return false;
+
+	applyFilter();
+	pollStatus();
+	return true;
 }
 
 /* "http://192.168.0.100:5004" as reported by discovery, with a fallback */
@@ -411,9 +449,10 @@ void hdhrControl::handleStatus()
 			m_config->pidsApplied();
 		}
 
-		/* auto: give the device protocol a moment to produce a lock */
-		m_lock_deadline = (m_transport == HDHR_TRANSPORT_AUTO && !m_http && !m_legacy)
-			? now + FALLBACK_TIMEOUT : 0;
+		/* give the tuner a moment to produce a lock: without one there is
+		   another tuner to try, and under auto the other transport after that */
+		m_lock_deadline = m_http ? 0 : now + FALLBACK_TIMEOUT;
+		m_data_deadline = 0;
 
 		/* a device reports no lock for about a second after a tune */
 		pollStatus();
@@ -446,8 +485,42 @@ void hdhrControl::handleStatus()
 	if (m_lock_deadline && now >= m_lock_deadline)
 	{
 		m_lock_deadline = 0;
-		if (!m_has_lock)
+
+		if (m_has_lock)
+		{
+			/* Locked, so watch our own end of the wire: the device reports a
+			   healthy bitrate whether or not the stream reaches us. */
+			m_data_deadline = now + DATA_FALLBACK_TIMEOUT;
+		}
+		else if (tryNextTuner())
+		{
+			m_lock_deadline = now + FALLBACK_TIMEOUT;
+		}
+		else if (m_transport == HDHR_TRANSPORT_AUTO && !m_legacy)
+		{
 			switchToHttp();
+		}
+	}
+
+	if (m_data_deadline && now >= m_data_deadline)
+	{
+		m_data_deadline = 0;
+
+		if (!m_http && !m_stream->isReceiving())
+		{
+			if (m_transport == HDHR_TRANSPORT_AUTO && !m_legacy)
+			{
+				WARN(MSG_HW, "tuner %d is locked and nothing arrives\n", m_tuner);
+				switchToHttp();
+			}
+			else
+			{
+				/* Nothing left to try, and every value looks right. */
+				ERROR(MSG_HW, "tuner %d is locked but no stream arrives from "
+					"%s: check that udp to this receiver is not blocked\n",
+					m_tuner, m_base_url.empty() ? "the device" : m_base_url.c_str());
+			}
+		}
 	}
 }
 
