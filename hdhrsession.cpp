@@ -59,11 +59,14 @@ hdhrSession::hdhrSession(int slot, int fe_type, vtunerOpt* settings, int& initok
 	if (!m_vtuner->isOpened())
 		return;
 
-	m_stream = new hdhrStream(m_vtuner->getVtunerFd());
+	/* the udp socket is pointless when http is pinned, everything else may
+	   still fall back to it */
+	m_stream = new hdhrStream(m_vtuner->getVtunerFd(),
+		settings->m_hdhr_transport != HDHR_TRANSPORT_HTTP);
 	if (!m_stream->isOpened())
 		return;
 
-	m_control = new hdhrControl(m_config, settings, m_stream->getPort());
+	m_control = new hdhrControl(m_config, settings, m_stream);
 	m_vtuner->setStatusSource(m_control);
 
 	initok = 1;

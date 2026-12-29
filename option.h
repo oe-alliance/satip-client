@@ -27,6 +27,15 @@
 
 bool modelCheck();
 
+/* how the stream gets here: try the device protocol and fall back to
+ * http, or pin one of the two */
+enum
+{
+	HDHR_TRANSPORT_AUTO = 0,
+	HDHR_TRANSPORT_UDP,
+	HDHR_TRANSPORT_HTTP
+};
+
 class vtunerOpt
 {
 public:
@@ -50,10 +59,12 @@ public:
 	int m_hdhr_tuner;                /* -1: any free one */
 	std::string m_hdhr_channelmap;   /* au-bcast, eu-bcast, ... */
 	bool m_hdhr_full_mux;
+	int m_hdhr_transport;           /* see HDHR_TRANSPORT_* */
 
 	vtunerOpt():m_tcpdata(0),m_fe_type(-1),m_fe_number(0),m_force_plts(false),
 		m_ca_pids(false),m_ca_emm(true),
-		m_hdhr_device_id(0),m_hdhr_tuner(-1),m_hdhr_full_mux(true)
+		m_hdhr_device_id(0),m_hdhr_tuner(-1),m_hdhr_full_mux(true),
+		m_hdhr_transport(HDHR_TRANSPORT_AUTO)
 	{
 	}
 

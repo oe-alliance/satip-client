@@ -38,6 +38,9 @@ public:
 	/* the channelmap to configure before tuning, "" when none is wanted */
 	std::string getChannelmap();
 
+	/* path of the http stream, the alternative to the udp target */
+	std::string getHttpPath();
+
 	/* acknowledge once the device took the setting */
 	void channelApplied();
 	void pidsApplied();
