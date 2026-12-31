@@ -21,7 +21,7 @@
 #define __VTUNER_H__
 
 #include "config.h"
-#include "rtp.h"
+#include "tunerstatus.h"
 
 #define VTUNER_PIDLIST_LEN 30 // from usbtunerhelper
 
@@ -181,10 +181,11 @@ struct vtuner_message
 
 
 
-class satipVtuner
+class vtunerFrontend
 {
 	int m_fd;
 	int m_ioctl_offset;
+	int m_index;      /* which /dev/misc/vtunerN this is */
 	bool m_openok;
 
 	int tune_tries;
@@ -195,22 +196,25 @@ class satipVtuner
 #else
 	__u8 m_tone;
 #endif
-	satipConfig* m_satip_cfg;
-	satipRTP* m_satip_rtp;
+	tunerConfig* m_cfg;
+	tunerStatus* m_status;
+	/* shown as the tuner name in enigma2, e.g. "SAT>IP" or "HDHomeRun" */
+	std::string m_backend_name;
 
-	int AllocateVtuner();
+	int AllocateVtuner(int index);
 	int openVtuner();
 
+	void startTuneTimeout();
 	void setProperty(struct vtuner_message* msg);
 	void setDiseqc(struct vtuner_message* msg);
 	void setPidList(struct vtuner_message* msg);
 
 public:
-	satipVtuner(satipConfig* satip_cfg);
-	virtual ~satipVtuner();
+	vtunerFrontend(tunerConfig* cfg, const char* backend_name, int index);
+	virtual ~vtunerFrontend();
 	int getVtunerFd() { return m_fd; }
 	void vtunerEvent();
-	void setSatipRTP(satipRTP* satip_rtp) { m_satip_rtp = satip_rtp; }
+	void setStatusSource(tunerStatus* status) { m_status = status; }
 	bool isOpened() { return m_openok; }
 };
 

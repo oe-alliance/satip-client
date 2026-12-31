@@ -31,7 +31,8 @@
 #include "log.h"
 #include "option.h"
 
-satipSession::satipSession(const char* host,
+satipSession::satipSession(int slot,
+							const char* host,
 							const char* rtsp_port,
 							int fe_type,
 							vtunerOpt* settings,
@@ -61,10 +62,10 @@ satipSession::satipSession(const char* host,
 
 	m_satip_config = new satipConfig(fe_type, settings);
 	m_satip_config->setWakeupFd(m_wakeup_pipe[1]);
-	m_satip_vtuner = new satipVtuner(m_satip_config);
+	m_satip_vtuner = new vtunerFrontend(m_satip_config, "SAT>IP", slot);
 	m_satip_rtp  = new satipRTP(m_satip_vtuner->getVtunerFd(), settings->m_tcpdata);
 
-	m_satip_vtuner->setSatipRTP(m_satip_rtp); // for receive RTCP data
+	m_satip_vtuner->setStatusSource(m_satip_rtp); /* signal values come from RTCP */
 	m_satip_rtp->setPSI(m_satip_config->getPSI());
 
 	m_satip_rtsp = new satipRTSP(m_satip_config, host, rtsp_port, m_satip_rtp);

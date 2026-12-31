@@ -118,6 +118,26 @@ void optParser::load()
 			else if (attr[0] == "port")
 				m_settings[index].m_port = attr[1];
 
+			/* hdhomerun backend */
+			else if (attr[0] == "device")
+				m_settings[index].m_hdhr_device_id =
+					(unsigned int)strtoul(attr[1].c_str(), NULL, 16);
+
+			else if (attr[0] == "tuner")
+				m_settings[index].m_hdhr_tuner =
+					(attr[1] == "auto") ? -1 : atoi(attr[1].c_str());
+
+			else if (attr[0] == "channelmap")
+				m_settings[index].m_hdhr_channelmap = attr[1];
+
+			else if (attr[0] == "full_mux")
+				m_settings[index].m_hdhr_full_mux = (attr[1] == "1");
+
+			else if (attr[0] == "transport")
+				m_settings[index].m_hdhr_transport =
+					(attr[1] == "http") ? HDHR_TRANSPORT_HTTP :
+					(attr[1] == "udp") ? HDHR_TRANSPORT_UDP : HDHR_TRANSPORT_AUTO;
+
 			else if (attr[0] == "ca_pids")
 				m_settings[index].m_ca_pids = (attr[1] == "1");
 

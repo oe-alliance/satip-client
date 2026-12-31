@@ -170,7 +170,7 @@ int main(int argc, char** argv)
 	 * intentionally no handler for it. */
 
 	sessionManager* vtmng = sessionManager::getInstance();
-	int res = vtmng->satipStart();
+	int res = vtmng->start();
 	if (!res) {
 		/* Atomically unblock and wait; unlike pause() this cannot miss
 		 * a signal that arrives between the flag check and the wait. */

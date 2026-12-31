@@ -66,7 +66,7 @@ template <class M> static void eraseUnlisted(M& container, const std::set<int>& 
 	}
 }
 
-satipPSI::satipPSI(satipConfig* cfg, bool emm_enabled, const std::set<int>& caid_filter, int tuner_id):
+satipPSI::satipPSI(tunerConfig* cfg, bool emm_enabled, const std::set<int>& caid_filter, int tuner_id):
 	m_cfg(cfg),
 	m_emm_enabled(emm_enabled),
 	m_tuner_id(tuner_id),

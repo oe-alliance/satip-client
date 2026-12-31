@@ -8,8 +8,20 @@ satipclient_SOURCES = \
 	option.cpp \
 	session.cpp \
 	config.cpp \
+	satipconfig.cpp \
 	rtsp.cpp \
 	rtp.cpp \
 	psi.cpp \
 	vtuner.cpp
-	
+
+satipclient_LDADD =
+
+if HAVE_HDHOMERUN
+satipclient_SOURCES += \
+	hdhrconfig.cpp \
+	hdhrcontrol.cpp \
+	hdhrstream.cpp \
+	hdhrsession.cpp
+
+satipclient_LDADD += -lhdhomerun
+endif
